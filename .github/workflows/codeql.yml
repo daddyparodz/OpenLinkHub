@@ -22,6 +22,7 @@ jobs:
       actions: read
     env:
       CGO_CFLAGS_ALLOW: -fno-strict-overflow
+      CODEQL_OVERLAY_DATABASE_MODE: none
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +36,8 @@ jobs:
         with:
           languages: go
           build-mode: manual
+          trap-caching: false
+          dependency-caching: false
 
       - name: Build
         run: go build -v ./...
