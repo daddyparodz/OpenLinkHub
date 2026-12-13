@@ -36,6 +36,7 @@ jobs:
         with:
           languages: go
           build-mode: manual
+          tools: linked
           trap-caching: false
           dependency-caching: false
 
