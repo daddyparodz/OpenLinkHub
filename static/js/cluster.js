@@ -31,62 +31,98 @@ $(document).ready(function () {
         }
     });
 
-    $('.clusterRgbProfile').on('change', function () {
+    const $scene = $('.clusterRgbProfile');
+    const $sceneStatus = $('#clusterRgbStatus');
+    let confirmedScene = $scene.val();
+    let sceneGeneration = 0;
+    let sceneWritePending = false;
+    let scenePollPending = false;
+
+    function sceneMessage(italian, english) {
+        return String(i18n.locale || '').toLowerCase().startsWith('it') ? italian : english;
+    }
+
+    $scene.on('change', function () {
         const deviceId = $("#deviceId").val();
-        const profile = $(this).val().split(";");
-        if (profile.length < 2 || profile.length > 2) {
+        const requested = $(this).val();
+        const profile = String(requested || '').split(";");
+        // The selector always represents the last confirmed scene, not an
+        // optimistic command. A new selection cannot queue a second write.
+        $scene.val(confirmedScene);
+        if (sceneWritePending || requested === confirmedScene) return;
+        if (profile.length !== 2 || profile[0] !== '0' || !profile[1]) {
             toast.warning(i18n.t('txtInvalidProfileSelected'));
             return false;
         }
-
-        const pf = {};
-        pf["deviceId"] = deviceId;
-        pf["channelId"] = parseInt(profile[0]);
-        pf["profile"] = profile[1];
-
-        const json = JSON.stringify(pf, null, 2);
+        sceneWritePending = true;
+        sceneGeneration++;
+        $scene.prop('disabled', true);
+        $sceneStatus.text(sceneMessage('Aggiornamento scena', 'Updating scene'));
+        const pf = { deviceId: deviceId, channelId: 0, profile: profile[1] };
 
         $.ajax({
             url: '/api/color',
             type: 'POST',
-            data: json,
+            data: JSON.stringify(pf, null, 2),
             cache: false,
+            timeout: 10000,
             success: function(response) {
-                try {
-                    if (response.status === 1) {
-                        location.reload();
-                    } else {
-                        toast.warning(response.message);
-                    }
-                } catch (err) {
-                    toast.warning(response.message);
+                if (response?.status === 1) {
+                    // Preserve the existing authoritative reload after acceptance.
+                    location.reload();
+                } else {
+                    $sceneStatus.text(sceneMessage('Scena non confermata', 'Scene not confirmed'));
+                    toast.warning(response?.message || sceneMessage('Modifica non accettata', 'Change not accepted'));
                 }
+            },
+            error: function() {
+                $sceneStatus.text(sceneMessage('Scena non confermata', 'Scene not confirmed'));
+                toast.warning(sceneMessage('Impossibile confermare la modifica', 'Unable to confirm change'));
+            },
+            complete: function() {
+                sceneWritePending = false;
+                $scene.prop('disabled', false);
             }
         });
     });
 
     function syncClusterProfile() {
         const deviceId = $("#deviceId").val();
-        if (!deviceId) {
-            return;
-        }
+        if (!deviceId || sceneWritePending || scenePollPending) return;
+        const generation = sceneGeneration;
+        scenePollPending = true;
 
         $.ajax({
             url: '/api/devices/' + deviceId,
             type: 'GET',
             cache: false,
+            timeout: 5000,
             success: function (response) {
+                // In-flight reads from before a command cannot replace the
+                // previous confirmation or show an unaccepted scene.
+                if (generation !== sceneGeneration || sceneWritePending) return;
                 const profile = response?.device?.DeviceProfile?.RGBProfile;
                 if (typeof profile !== 'string' || profile.length === 0) {
+                    $sceneStatus.text(sceneMessage('Stato scena non disponibile', 'Scene status unavailable'));
                     return;
                 }
-
                 const value = '0;' + profile;
-                const $selector = $('.clusterRgbProfile');
-                if ($selector.find('option[value="' + value + '"]').length > 0 && $selector.val() !== value) {
-                    $selector.val(value);
+                if ($scene.find('option').filter(function () { return this.value === value; }).length > 0) {
+                    confirmedScene = value;
+                    if ($scene.val() !== value) $scene.val(value);
+                } else {
+                    confirmedScene = '';
+                    $scene.val('');
                 }
                 $('#table tbody tr td:nth-child(3)').text(profile);
+                $sceneStatus.text('');
+            },
+            error: function () {
+                if (generation === sceneGeneration && !sceneWritePending)
+                    $sceneStatus.text(sceneMessage('Stato scena non disponibile', 'Scene status unavailable'));
+            },
+            complete: function () {
+                scenePollPending = false;
             }
         });
     }
